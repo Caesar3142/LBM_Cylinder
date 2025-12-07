@@ -42,6 +42,14 @@ class LBMSolver:
         self.u_inlet = u_inlet
         self.rho0 = rho0
         
+        # Validate parameters for stability
+        if tau <= 0.5:
+            raise ValueError(f"tau must be > 0.5 for stability. Got tau={tau}")
+        if u_inlet >= 0.3:
+            print(f"Warning: u_inlet={u_inlet} is high. For incompressible flow, keep Ma < 0.3")
+        if u_inlet <= 0:
+            raise ValueError(f"u_inlet must be > 0. Got u_inlet={u_inlet}")
+        
         # Calculate viscosity from relaxation time
         if nu is None:
             self.nu = (2 * tau - 1) / 6.0
@@ -94,12 +102,14 @@ class LBMSolver:
     
     def _initialize(self):
         """Initialize distribution functions to equilibrium."""
+        # Initialize whole field with uniform flow at inlet velocity
         for i in range(self.nx):
             for j in range(self.ny):
                 if not self.obstacle[i, j]:
-                    u_local = self.u[i, j]
-                    v_local = self.v[i, j]
-                    rho_local = self.rho[i, j]
+                    # Initialize entire field with inlet velocity
+                    u_local = self.u_inlet
+                    v_local = 0.0
+                    rho_local = self.rho0
                     
                     # Equilibrium distribution function
                     for k in range(self.q):
@@ -108,6 +118,9 @@ class LBMSolver:
                         self.f[i, j, k] = self.w[k] * rho_local * (
                             1 + 3*cu + 4.5*cu**2 - 1.5*u2
                         )
+        
+        # Update macroscopic variables
+        self._compute_macroscopic()
     
     def _compute_equilibrium(self, rho, u, v):
         """Compute equilibrium distribution function."""
@@ -127,6 +140,9 @@ class LBMSolver:
         # Density
         self.rho = np.sum(self.f, axis=2)
         
+        # Safety check: prevent negative or zero density
+        self.rho = np.maximum(self.rho, 0.01 * self.rho0)
+        
         # Momentum
         self.u = np.sum(self.f * self.cx, axis=2) / self.rho
         self.v = np.sum(self.f * self.cy, axis=2) / self.rho
@@ -137,15 +153,32 @@ class LBMSolver:
         self.rho[self.obstacle] = self.rho0
     
     def _apply_bounce_back(self):
-        """Apply bounce-back boundary condition on obstacle."""
+        """Apply bounce-back boundary condition on obstacle.
+        After streaming, distributions that would have entered the obstacle
+        are bounced back in the opposite direction."""
         for i in range(self.nx):
             for j in range(self.ny):
                 if self.obstacle[i, j]:
-                    # Swap distribution functions for bounce-back
-                    self.f[i, j, 1], self.f[i, j, 3] = self.f[i, j, 3], self.f[i, j, 1]
-                    self.f[i, j, 2], self.f[i, j, 4] = self.f[i, j, 4], self.f[i, j, 2]
-                    self.f[i, j, 5], self.f[i, j, 7] = self.f[i, j, 7], self.f[i, j, 5]
-                    self.f[i, j, 6], self.f[i, j, 8] = self.f[i, j, 8], self.f[i, j, 6]
+                    # Bounce-back: reverse the directions
+                    # f[1] (right) <-> f[3] (left)
+                    # f[2] (up) <-> f[4] (down)
+                    # f[5] (NE) <-> f[7] (SW)
+                    # f[6] (NW) <-> f[8] (SE)
+                    temp = self.f[i, j, 1].copy()
+                    self.f[i, j, 1] = self.f[i, j, 3]
+                    self.f[i, j, 3] = temp
+                    
+                    temp = self.f[i, j, 2].copy()
+                    self.f[i, j, 2] = self.f[i, j, 4]
+                    self.f[i, j, 4] = temp
+                    
+                    temp = self.f[i, j, 5].copy()
+                    self.f[i, j, 5] = self.f[i, j, 7]
+                    self.f[i, j, 7] = temp
+                    
+                    temp = self.f[i, j, 6].copy()
+                    self.f[i, j, 6] = self.f[i, j, 8]
+                    self.f[i, j, 8] = temp
     
     def _apply_inlet_boundary(self):
         """Apply Zou-He boundary condition at inlet (left boundary, i=0)."""
@@ -156,56 +189,75 @@ class LBMSolver:
                 u_bound = self.u_inlet
                 v_bound = 0.0
                 
-                # Compute density from known distributions
+                # Compute density from known distributions (after streaming)
+                # Known: f[0], f[2], f[3], f[4], f[6], f[7] (streamed from interior)
+                # Unknown: f[1], f[5], f[8] (would have streamed from outside)
                 rho_bound = (
                     self.f[i, j, 0] + self.f[i, j, 2] + self.f[i, j, 4] +
                     2 * (self.f[i, j, 3] + self.f[i, j, 6] + self.f[i, j, 7])
                 ) / (1 - u_bound)
                 
-                # Update unknown distributions
-                self.f[i, j, 1] = self.f[i, j, 3] + (2/3) * rho_bound * u_bound
-                self.f[i, j, 5] = self.f[i, j, 7] - 0.5 * (self.f[i, j, 2] - self.f[i, j, 4]) + (1/6) * rho_bound * u_bound
-                self.f[i, j, 8] = self.f[i, j, 6] + 0.5 * (self.f[i, j, 2] - self.f[i, j, 4]) + (1/6) * rho_bound * u_bound
+                # Safety check
+                rho_bound = max(rho_bound, 0.1 * self.rho0)
+                
+                # Update unknown distributions using Zou-He method
+                self.f[i, j, 1] = self.f[i, j, 3] + (2.0/3.0) * rho_bound * u_bound
+                self.f[i, j, 5] = self.f[i, j, 7] - 0.5 * (self.f[i, j, 2] - self.f[i, j, 4]) + (1.0/6.0) * rho_bound * u_bound
+                self.f[i, j, 8] = self.f[i, j, 6] + 0.5 * (self.f[i, j, 2] - self.f[i, j, 4]) + (1.0/6.0) * rho_bound * u_bound
     
     def _apply_outlet_boundary(self):
-        """Apply Zou-He boundary condition at outlet (right boundary, i=nx-1)."""
+        """Apply convective outlet boundary condition (right boundary, i=nx-1).
+        Prevents backflow by using zero-gradient (convective) condition.
+        Only sets unknown distributions (f[3], f[6], f[7]) from previous node."""
         i = self.nx - 1
+        i_prev = self.nx - 2  # Previous node
+        
         for j in range(1, self.ny-1):
-            if not self.obstacle[i, j]:
-                # Prescribed density at outlet
-                rho_bound = self.rho0
-                v_bound = 0.0
-                
-                # Compute velocity from known distributions
-                u_bound = 1 - (
-                    self.f[i, j, 0] + self.f[i, j, 2] + self.f[i, j, 4] +
-                    2 * (self.f[i, j, 1] + self.f[i, j, 5] + self.f[i, j, 8])
-                ) / rho_bound
-                
-                # Update unknown distributions
-                self.f[i, j, 3] = self.f[i, j, 1] - (2/3) * rho_bound * u_bound
-                self.f[i, j, 6] = self.f[i, j, 8] + 0.5 * (self.f[i, j, 2] - self.f[i, j, 4]) - (1/6) * rho_bound * u_bound
-                self.f[i, j, 7] = self.f[i, j, 5] - 0.5 * (self.f[i, j, 2] - self.f[i, j, 4]) - (1/6) * rho_bound * u_bound
+            if not self.obstacle[i, j] and not self.obstacle[i_prev, j]:
+                # Use zero-gradient (convective) boundary condition
+                # Only set unknown distributions that would come from outside
+                # f[3] (left), f[6] (NW), f[7] (SW) are unknown after streaming
+                # Copy these from previous node to prevent backflow
+                self.f[i, j, 3] = self.f[i_prev, j, 3]  # Left direction
+                self.f[i, j, 6] = self.f[i_prev, j, 6]  # NW direction
+                self.f[i, j, 7] = self.f[i_prev, j, 7]  # SW direction
     
     def _apply_wall_boundaries(self):
-        """Apply no-slip boundary condition at top and bottom walls."""
-        # Bottom wall (j=0)
+        """Apply free stream velocity boundary condition at top and bottom boundaries.
+        Sets u = u_inlet, v = 0 using equilibrium distributions."""
+        # Bottom boundary (j=0) - free stream
         j = 0
         for i in range(1, self.nx-1):
             if not self.obstacle[i, j]:
-                # Bounce-back for walls
-                self.f[i, j, 2] = self.f[i, j, 4]
-                self.f[i, j, 5] = self.f[i, j, 7]
-                self.f[i, j, 6] = self.f[i, j, 8]
+                # Prescribed velocity: free stream (u = u_inlet, v = 0)
+                u_bound = self.u_inlet
+                v_bound = 0.0
+                rho_bound = self.rho0
+                
+                # Set all distributions to equilibrium for free stream
+                for k in range(self.q):
+                    cu = self.cx[k] * u_bound + self.cy[k] * v_bound
+                    u2 = u_bound**2 + v_bound**2
+                    self.f[i, j, k] = self.w[k] * rho_bound * (
+                        1 + 3*cu + 4.5*cu**2 - 1.5*u2
+                    )
         
-        # Top wall (j=ny-1)
+        # Top boundary (j=ny-1) - free stream
         j = self.ny - 1
         for i in range(1, self.nx-1):
             if not self.obstacle[i, j]:
-                # Bounce-back for walls
-                self.f[i, j, 4] = self.f[i, j, 2]
-                self.f[i, j, 7] = self.f[i, j, 5]
-                self.f[i, j, 8] = self.f[i, j, 6]
+                # Prescribed velocity: free stream (u = u_inlet, v = 0)
+                u_bound = self.u_inlet
+                v_bound = 0.0
+                rho_bound = self.rho0
+                
+                # Set all distributions to equilibrium for free stream
+                for k in range(self.q):
+                    cu = self.cx[k] * u_bound + self.cy[k] * v_bound
+                    u2 = u_bound**2 + v_bound**2
+                    self.f[i, j, k] = self.w[k] * rho_bound * (
+                        1 + 3*cu + 4.5*cu**2 - 1.5*u2
+                    )
     
     def _stream(self):
         """Streaming step: move particles to neighboring nodes."""
@@ -229,21 +281,37 @@ class LBMSolver:
     def _collide(self):
         """Collision step: relax towards equilibrium."""
         self._compute_macroscopic()
+        
+        # Clamp velocities to prevent Mach number issues (Ma < 0.3 for incompressible)
+        max_velocity = 0.3
+        velocity_mag = np.sqrt(self.u**2 + self.v**2)
+        mask = velocity_mag > max_velocity
+        if np.any(mask):
+            scale = max_velocity / velocity_mag
+            self.u[mask] *= scale[mask]
+            self.v[mask] *= scale[mask]
+        
         self.feq = self._compute_equilibrium(self.rho, self.u, self.v)
         self.f = self.f - (1.0 / self.tau) * (self.f - self.feq)
+        
+        # Ensure distribution functions are non-negative
+        self.f = np.maximum(self.f, 0.0)
     
     def step(self):
         """Perform one time step: stream and collide."""
-        # Streaming
+        # Streaming: move distributions to neighboring nodes
         self._stream()
         
-        # Apply boundary conditions
+        # Apply boundary conditions (order matters!)
+        # 1. First handle obstacle bounce-back
         self._apply_bounce_back()
+        # 2. Then handle inlet/outlet (Zou-He)
         self._apply_inlet_boundary()
         self._apply_outlet_boundary()
+        # 3. Finally handle wall boundaries
         self._apply_wall_boundaries()
         
-        # Collision
+        # Collision: relax towards equilibrium
         self._collide()
     
     def get_velocity_magnitude(self):

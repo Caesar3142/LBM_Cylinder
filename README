@@ -40,25 +40,31 @@ python simulate.py
 ### Custom Parameters
 
 ```bash
-python3 simulate.py --nx 300 --ny 150 --tau 0.6 --u_inlet 0.1 --cx 75 --cy 75 --radius 15 --steps 20000
+python3 simulate.py --nx 300 --ny 150 --tau 0.65 --u_inlet 0.12 --cx 75 --cy 75 --radius 15 --steps 30000
 ```
 
 ### Command Line Arguments
 
 - `--nx`: Grid width (default: 200)
 - `--ny`: Grid height (default: 100)
-- `--tau`: Relaxation time, must be > 0.5 (default: 0.6)
-- `--u_inlet`: Inlet velocity in lattice units (default: 0.1)
+- `--tau`: Relaxation time, must be > 0.5 (default: 0.65, lower = higher Re)
+- `--u_inlet`: Inlet velocity in lattice units (default: 0.12, higher = higher Re)
 - `--cx`: Cylinder center x-coordinate (default: 50)
 - `--cy`: Cylinder center y-coordinate (default: 50)
 - `--radius`: Cylinder radius (default: 10)
-- `--steps`: Number of time steps (default: 10000)
+- `--steps`: Number of time steps (default: 20000, increase for vortex development)
 - `--no-viz`: Disable real-time visualization (useful for batch runs)
 
-### Example: High Reynolds Number Flow
+### Example: Kármán Vortex Street
 
+The default parameters (Re ≈ 48) are optimized to observe Kármán vortex street:
 ```bash
-python3 simulate.py --nx 400 --ny 200 --u_inlet 0.15 --tau 0.55 --steps 30000
+python3 simulate.py
+```
+
+For stronger vortex shedding, increase Reynolds number:
+```bash
+python3 simulate.py --nx 400 --ny 200 --u_inlet 0.15 --tau 0.6 --steps 30000
 ```
 
 ## Code Structure
@@ -93,4 +99,7 @@ The simulation generates:
 - The simulation uses lattice units (c = 1, Δx = 1, Δt = 1)
 - For physical units, convert using characteristic length and time scales
 - Higher Reynolds numbers may require finer grids and longer simulation times
+- **Kármán vortex street**: Default parameters (Re ≈ 48) are set to observe vortex shedding
 - Vortex shedding typically appears at Re > 40-50
+- Velocity legend is fixed at 1.5× inlet velocity for consistent visualization
+- Outlet uses convective boundary condition to prevent backflow
