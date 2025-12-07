@@ -1,1 +1,96 @@
-LBM Cylinder
+# LBM Cylinder - Transient Flow Simulation
+
+A Python implementation of the Lattice Boltzmann Method (LBM) for simulating transient flow over a circular cylinder using the D2Q9 model.
+
+## Features
+
+- **D2Q9 Lattice Boltzmann Model**: 9-velocity model for 2D flow simulation
+- **Boundary Conditions**:
+  - Zou-He boundary conditions for inlet/outlet
+  - Bounce-back boundary conditions for walls and cylinder
+- **Visualization**: Real-time visualization of velocity, vorticity, pressure, and streamlines
+- **Transient Flow**: Captures time-dependent flow behavior including vortex shedding
+
+## Installation
+
+1. Create a virtual environment (recommended, especially on macOS):
+```bash
+python3 -m venv venv
+source venv/bin/activate  # On Windows: venv\Scripts\activate
+```
+
+2. Install required dependencies:
+```bash
+pip install -r requirements.txt
+```
+
+**Note for macOS users**: If you get "command not found: pip", use `pip3` instead, or use the virtual environment approach above.
+
+## Usage
+
+### Basic Usage
+
+Run the simulation with default parameters:
+```bash
+python3 simulate.py
+# Or if using virtual environment (after activation):
+python simulate.py
+```
+
+### Custom Parameters
+
+```bash
+python3 simulate.py --nx 300 --ny 150 --tau 0.6 --u_inlet 0.1 --cx 75 --cy 75 --radius 15 --steps 20000
+```
+
+### Command Line Arguments
+
+- `--nx`: Grid width (default: 200)
+- `--ny`: Grid height (default: 100)
+- `--tau`: Relaxation time, must be > 0.5 (default: 0.6)
+- `--u_inlet`: Inlet velocity in lattice units (default: 0.1)
+- `--cx`: Cylinder center x-coordinate (default: 50)
+- `--cy`: Cylinder center y-coordinate (default: 50)
+- `--radius`: Cylinder radius (default: 10)
+- `--steps`: Number of time steps (default: 10000)
+- `--no-viz`: Disable real-time visualization (useful for batch runs)
+
+### Example: High Reynolds Number Flow
+
+```bash
+python3 simulate.py --nx 400 --ny 200 --u_inlet 0.15 --tau 0.55 --steps 30000
+```
+
+## Code Structure
+
+- `lbm_solver.py`: Core LBM solver implementation
+  - `LBMSolver` class with D2Q9 model
+  - Boundary condition implementations
+  - Macroscopic variable computation
+  
+- `simulate.py`: Main simulation script
+  - Simulation setup and execution
+  - Visualization and animation
+  - Result saving
+
+## Physics
+
+The simulation solves the incompressible Navier-Stokes equations using the LBM approach:
+
+- **Reynolds Number**: Re = U·D/ν, where U is inlet velocity, D is cylinder diameter, and ν is kinematic viscosity
+- **Relaxation Time**: τ = (6ν + 1)/2, where ν is kinematic viscosity
+- **Stability**: Requires τ > 0.5 for numerical stability
+
+## Output
+
+The simulation generates:
+- Real-time visualization window (if enabled)
+- `lbm_results.png`: Final state visualization
+- `lbm_data.npz`: Numerical data (velocity, density, vorticity)
+
+## Notes
+
+- The simulation uses lattice units (c = 1, Δx = 1, Δt = 1)
+- For physical units, convert using characteristic length and time scales
+- Higher Reynolds numbers may require finer grids and longer simulation times
+- Vortex shedding typically appears at Re > 40-50
