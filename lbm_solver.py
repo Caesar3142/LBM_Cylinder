@@ -143,6 +143,14 @@ class LBMSolver:
         # Safety check: prevent negative or zero density
         self.rho = np.maximum(self.rho, 0.01 * self.rho0)
         
+        # For incompressible flow, allow small density variations (pressure)
+        # Clamp density to be close to rho0 but allow small variations for pressure
+        # This is more physically correct than forcing rho = rho0 exactly
+        density_variation_limit = 0.01  # Allow 1% variation for pressure
+        self.rho = np.clip(self.rho, 
+                          self.rho0 * (1 - density_variation_limit),
+                          self.rho0 * (1 + density_variation_limit))
+        
         # Momentum
         self.u = np.sum(self.f * self.cx, axis=2) / self.rho
         self.v = np.sum(self.f * self.cy, axis=2) / self.rho
@@ -189,16 +197,8 @@ class LBMSolver:
                 u_bound = self.u_inlet
                 v_bound = 0.0
                 
-                # Compute density from known distributions (after streaming)
-                # Known: f[0], f[2], f[3], f[4], f[6], f[7] (streamed from interior)
-                # Unknown: f[1], f[5], f[8] (would have streamed from outside)
-                rho_bound = (
-                    self.f[i, j, 0] + self.f[i, j, 2] + self.f[i, j, 4] +
-                    2 * (self.f[i, j, 3] + self.f[i, j, 6] + self.f[i, j, 7])
-                ) / (1 - u_bound)
-                
-                # Safety check
-                rho_bound = max(rho_bound, 0.1 * self.rho0)
+                # For incompressible flow, use constant density
+                rho_bound = self.rho0
                 
                 # Update unknown distributions using Zou-He method
                 self.f[i, j, 1] = self.f[i, j, 3] + (2.0/3.0) * rho_bound * u_bound
